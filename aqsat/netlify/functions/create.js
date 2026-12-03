@@ -10,38 +10,84 @@ const resp = (statusCode, obj) => ({
   headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   body: JSON.stringify(obj)
 });
+
+// توقيع/تحقق تذكرة جلسة قصيرة العمر (24 ساعة) بدل إعادة إرسال الرمز السري مع كل طلب.
+// المفتاح السري هو PIN_HASH نفسه — متغيّر بيئي موجود مسبقًا وغير مكشوف للعميل أبدًا.
+function signExp(exp) {
+  return crypto.createHmac('sha256', process.env.PIN_HASH).update(String(exp)).digest('hex');
+}
+function makeToken() {
+  const exp = Date.now() + 24 * 60 * 60 * 1000;
+  return Buffer.from(String(exp)).toString('base64url') + '.' + signExp(exp);
+}
+function verifyToken(token) {
+  if (!token || typeof token !== 'string') return false;
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  let exp;
+  try { exp = parseInt(Buffer.from(parts[0], 'base64url').toString('utf8'), 10); }
+  catch (e) { return false; }
+  if (!isFinite(exp) || exp < Date.now()) return false;
+  let a, b;
+  try {
+    a = Buffer.from(signExp(exp), 'hex');
+    b = Buffer.from(parts[1], 'hex');
+  } catch (e) { return false; }
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 exports.handler = async (event) => {
   if (event.httpMethod !== 'POST') return resp(405, { error: 'method' });
   let b;
   try { b = JSON.parse(event.body || '{}'); }
   catch { return resp(400, { error: 'bad' }); }
-  const ip = ((event.headers['x-forwarded-for'] || '').split(',')[0] || 'x').trim();
-  const rlKey = 'rl:' + encodeURIComponent(ip);
-  const rl = await R('/incr/' + rlKey);
-  if (rl.result === 1) await R('/expire/' + rlKey + '/300');
+
+  let rl;
+  try {
+    const ip = ((event.headers['x-forwarded-for'] || '').split(',')[0] || 'x').trim();
+    const rlKey = 'rl:' + encodeURIComponent(ip);
+    rl = await R('/incr/' + rlKey);
+    if (rl.result === 1) await R('/expire/' + rlKey + '/300');
+  } catch (e) { return resp(503, { error: 'unavailable' }); }
   if (rl.result > 15) return resp(429, { error: 'locked' });
-  const hash = crypto.pbkdf2Sync(
-    String(b.pin || ''),
-    Buffer.from(process.env.PIN_SALT, 'base64'),
-    310000, 32, 'sha256'
-  ).toString('hex');
-  const a = Buffer.from(hash, 'hex');
-  const c = Buffer.from(process.env.PIN_HASH, 'hex');
-  if (a.length !== c.length || !crypto.timingSafeEqual(a, c))
-    return resp(401, { error: 'pin' });
-  if (b.check) return resp(200, { ok: true });
+
+  // تسجيل الدخول: يتطلب الرمز السري نفسه مرة واحدة، ثم يُصدر تذكرة جلسة
+  if (b.check) {
+    const hash = crypto.pbkdf2Sync(
+      String(b.pin || '').slice(0, 64),
+      Buffer.from(process.env.PIN_SALT, 'base64'),
+      310000, 32, 'sha256'
+    ).toString('hex');
+    const a = Buffer.from(hash, 'hex');
+    const c = Buffer.from(process.env.PIN_HASH, 'hex');
+    if (a.length !== c.length || !crypto.timingSafeEqual(a, c))
+      return resp(401, { error: 'pin' });
+    return resp(200, { ok: true, token: makeToken() });
+  }
+
+  // إنشاء رابط: يتطلب تذكرة جلسة صالحة بدل الرمز السري
+  if (!verifyToken(b.token)) return resp(401, { error: 'auth' });
+
   const amount = Number(b.amount);
   if (!isFinite(amount) || amount <= 0 || amount > 1000000)
     return resp(400, { error: 'amount' });
   const minutes = [5, 10, 30, 60, 720].includes(b.minutes) ? b.minutes : 5;
   const note = String(b.note || '').slice(0, 120);
   const id = crypto.randomBytes(9).toString('base64url');
+
+  // لا يبدأ عدّاد مدة العرض الآن — يبدأ عند أول فتح ناجح من الزبون (انظر view.js).
+  // سقف أقصى قدره 24 ساعة لانتظار أول فتح، عبر TTL على المفتاح نفسه.
   const data = {
     a: Math.round(amount * 100) / 100,
     m: note,
-    exp: Date.now() + minutes * 60000
+    minutes: minutes,
+    createdAt: Date.now()
   };
-  const ttl = minutes * 60;
-  await R('/set/d:' + id + '/' + encodeURIComponent(JSON.stringify(data)) + '?EX=' + ttl);
+  const MAX_WAIT_SEC = 24 * 60 * 60;
+  try {
+    await R('/set/d:' + id + '/' + encodeURIComponent(JSON.stringify(data)) + '?EX=' + MAX_WAIT_SEC);
+  } catch (e) { return resp(503, { error: 'unavailable' }); }
+
   return resp(200, { id, minutes });
 };

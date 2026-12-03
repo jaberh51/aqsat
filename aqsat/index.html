@@ -7,6 +7,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%2314332e'/%3E%3Cpath d='M30 22h40a4 4 0 0 1 4 4v52l-8-6-8 6-8-6-8 6-8-6-8 6V26a4 4 0 0 1 4-4z' fill='%23f7f3ea'/%3E%3Crect x='36' y='34' width='28' height='4' rx='2' fill='%238a7340'/%3E%3Crect x='36' y='44' width='28' height='4' rx='2' fill='%238a7340'/%3E%3Crect x='36' y='54' width='18' height='4' rx='2' fill='%23b4552d'/%3E%3C/svg%3E">
 <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%2314332e'/%3E%3Cpath d='M30 22h40a4 4 0 0 1 4 4v52l-8-6-8 6-8-6-8 6-8-6-8 6V26a4 4 0 0 1 4-4z' fill='%23f7f3ea'/%3E%3C/svg%3E">
 <meta name="theme-color" content="#14332e">
+<link rel="manifest" href="manifest.json">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@300;400;500;700&family=Amiri:wght@700&display=swap" rel="stylesheet">
 <style>
@@ -126,7 +127,7 @@ function setHead(title, sub){
     if (s && sub !== undefined) s.textContent = sub;
   } catch(e){}
 }
-let sessionPin = '';
+let sessionToken = '';
 const REMINDERS = [
   {
     "t": "﴿إِنَّ اللَّهَ يَأْمُرُكُمْ أَن تُؤَدُّوا الْأَمَانَاتِ إِلَىٰ أَهْلِهَا﴾",
@@ -464,8 +465,8 @@ function tryRestoreMerchantSession(){
     const raw = localStorage.getItem('mses');
     if (raw) {
       const s = JSON.parse(raw);
-      if (s && s.p && s.t && (Date.now() - s.t < 86400000)) {
-        sessionPin = s.p; renderMerchant(); return;
+      if (s && s.tok && s.t && (Date.now() - s.t < 86400000)) {
+        sessionToken = s.tok; renderMerchant(); return;
       } else {
         localStorage.removeItem('mses');
       }
@@ -475,7 +476,7 @@ function tryRestoreMerchantSession(){
 }
 function merchantLogout(){
   try { localStorage.removeItem('mses'); } catch(e){}
-  sessionPin = '';
+  sessionToken = '';
   renderLock();
 }
 function renderLock(){
@@ -507,7 +508,12 @@ async function checkPin(){
   try {
     const res = await fetch('/.netlify/functions/create', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({pin: val, check: true}) });
     btn.disabled = false; btn.textContent = 'دخول';
-    if (res.ok){ sessionPin = val; try { localStorage.setItem('mses', JSON.stringify({p: val, t: Date.now()})); } catch(e){} renderMerchant(); }
+    if (res.ok){
+      const out = await res.json();
+      sessionToken = out.token;
+      try { localStorage.setItem('mses', JSON.stringify({tok: out.token, t: Date.now()})); } catch(e){}
+      renderMerchant();
+    }
     else if (res.status === 429){ err.textContent = 'محاولات كثيرة. حاول بعد 5 دقائق'; err.style.display = 'block'; shakePin(pinEl); }
     else { err.textContent = 'الرمز غير صحيح'; err.style.display = 'block'; pinEl.value = ''; shakePin(pinEl); pinEl.focus(); }
   } catch(e){ btn.disabled = false; btn.textContent = 'دخول'; err.textContent = 'تعذر الاتصال بالخادم'; err.style.display = 'block'; }
@@ -543,7 +549,7 @@ async function checkOpened(){
   const out = document.getElementById('openStatus');
   if (btn){ btn.disabled = true; btn.textContent = 'جارٍ التحقق...'; }
   try {
-    const res = await fetch('/.netlify/functions/status', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ pin: sessionPin, id: currentLinkId }) });
+    const res = await fetch('/.netlify/functions/status', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ token: sessionToken, id: currentLinkId }) });
     if (btn){ btn.disabled = false; btn.textContent = '🔍 هل فتح الزبون الرابط؟'; }
     if (!res.ok){ if (out){ out.textContent = 'تعذر التحقق الآن'; out.style.color = 'var(--accent)'; } return; }
     const s = await res.json();
@@ -581,7 +587,7 @@ async function makeLink(){
   const btn = document.getElementById('mkBtn');
   btn.disabled = true; btn.textContent = 'جارٍ الإنشاء...';
   try {
-    const res = await fetch('/.netlify/functions/create', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ pin: sessionPin, amount: amount, note: document.getElementById('cnote').value.trim(), minutes: parseInt(document.getElementById('cmin').value) }) });
+    const res = await fetch('/.netlify/functions/create', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ token: sessionToken, amount: amount, note: document.getElementById('cnote').value.trim(), minutes: parseInt(document.getElementById('cmin').value) }) });
     btn.disabled = false; btn.textContent = 'إنشاء الرابط';
     if (!res.ok){ if (res.status === 401){ alert('انتهت الجلسة، أعد الدخول'); location.reload(); return; } alert('تعذر إنشاء الرابط، حاول مجددًا'); return; }
     const out = await res.json();
@@ -589,9 +595,8 @@ async function makeLink(){
     currentLinkId = out.id;
     document.getElementById('url').textContent = generated;
     const minTxt = out.minutes >= 60 ? (out.minutes / 60) + ' ساعة' : out.minutes + ' دقيقة';
-    const expiryClock = new Date(Date.now() + out.minutes * 60000).toLocaleTimeString('ar', {hour:'2-digit', minute:'2-digit'});
     const refCode = out.id.slice(-4).toUpperCase();
-    document.getElementById('confirmSettings').innerHTML = 'تم الإنشاء — المدة: ' + minTxt + ' (ينتهي حوالي الساعة ' + expiryClock + ') | يعمل على جهاز الزبون فقط<br><span style="font-weight:700">الرقم المرجعي: #' + refCode + '</span>';
+    document.getElementById('confirmSettings').innerHTML = 'تم الإنشاء — المدة: ' + minTxt + ' (تبدأ من لحظة فتح الزبون للرابط فعليًا، وتسقط تلقائيًا إن لم يُفتح خلال 24 ساعة) | يعمل على جهاز الزبون فقط<br><span style="font-weight:700">الرقم المرجعي: #' + refCode + '</span>';
     const os = document.getElementById('openStatus'); if (os) os.textContent = '';
     document.getElementById('lb').classList.add('show');
   } catch(e){ btn.disabled = false; btn.textContent = 'إنشاء الرابط'; alert('تعذر الاتصال بالخادم'); }
