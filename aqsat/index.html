@@ -359,7 +359,8 @@ async function revealAmount(id){
     if (!res.ok){ revealing = false; if (btn){ btn.disabled=false; btn.textContent='اضغط لعرض المبلغ'; btn.style.pointerEvents=''; } if (errEl){ errEl.textContent='تعذر تحميل الكشف (خطأ ' + res.status + '). حاول مجددًا.'; errEl.style.display='block'; } return; }
     const d = await res.json();
     const end = Date.now() + d.left;
-    renderCustomerView(d.a, end, d.m, d.left);
+    if (d.kind === 'message') { renderCustomerMessageView(d.msg, end, d.left); }
+    else { renderCustomerView(d.a, end, d.m, d.left); }
   } catch(e){
     revealing = false;
     if (btn){ btn.disabled = false; btn.textContent = 'اضغط لعرض المبلغ'; btn.style.pointerEvents = ''; }
@@ -433,6 +434,53 @@ function renderCustomerView(amount, end, note, totalMs){
     }
   }
   setTimeout(writeNext, 300);
+
+  const sandTop = document.getElementById('sandTop');
+  const sandBottom = document.getElementById('sandBottom');
+  function tick(){
+    const left = end - Date.now();
+    if (left <= 0){ const v = document.getElementById('custView'); if (v) v.classList.add('fade-out'); setTimeout(renderGone, 400); return; }
+    const r = Math.max(0, Math.min(1, left / totalMs));
+    const topH = r * 35, botH = (1 - r) * 35;
+    if (sandTop){ sandTop.setAttribute('y', 45 - topH); sandTop.setAttribute('height', topH); }
+    if (sandBottom){ sandBottom.setAttribute('y', 80 - botH); sandBottom.setAttribute('height', botH); }
+    setTimeout(tick, 1000);
+  }
+  tick();
+}
+function renderCustomerMessageView(message, end, totalMs){
+  if (Date.now() >= end){ renderGone(); return; }
+  if (!totalMs) totalMs = end - Date.now();
+  setHead('نظام الأقساط', '');
+  const st = STAMP_TEXTS[Math.floor(Math.random() * STAMP_TEXTS.length)];
+  app.innerHTML = `
+    <div class="cust" id="custView">
+      <div class="note-cust" style="font-size:1.05rem;margin-top:6px">${escapeHtmlMultiline(message)}</div>
+      <div class="stamp" id="stamp" style="color:var(--accent)">
+        <svg viewBox="0 0 120 120" width="96" height="96">
+          <circle cx="60" cy="60" r="54" fill="none" stroke="currentColor" stroke-width="3"/>
+          <circle cx="60" cy="60" r="46" fill="none" stroke="currentColor" stroke-width="1.5"/>
+          <text x="60" y="52" text-anchor="middle" font-family="Amiri, serif" font-size="15" font-weight="700" fill="currentColor">${st[0]}</text>
+          <text x="60" y="74" text-anchor="middle" font-family="Amiri, serif" font-size="15" font-weight="700" fill="currentColor">${st[1]}</text>
+          <path d="M28 88 Q60 100 92 88" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        </svg>
+      </div>
+      <svg viewBox="0 0 60 90" width="44" height="66" style="margin:18px auto 0;display:block">
+        <defs>
+          <clipPath id="clipTop"><polygon points="10,10 50,10 30,45"/></clipPath>
+          <clipPath id="clipBottom"><polygon points="10,80 50,80 30,45"/></clipPath>
+        </defs>
+        <rect id="sandTop" x="10" y="10" width="40" height="35" style="fill:#c9a24a" clip-path="url(#clipTop)"/>
+        <rect id="sandBottom" x="10" y="45" width="40" height="35" style="fill:#c9a24a" clip-path="url(#clipBottom)"/>
+        <path d="M10,10 L50,10 L30,45 L50,80 L10,80 L30,45 Z" fill="none" style="stroke:var(--gold)" stroke-width="2" stroke-linejoin="round"/>
+        <rect x="8" y="6" width="44" height="5" rx="2" style="fill:var(--gold)"/>
+        <rect x="8" y="79" width="44" height="5" rx="2" style="fill:var(--gold)"/>
+      </svg>
+    </div>`;
+
+  ensureAudio();
+  const stamp = document.getElementById('stamp');
+  if (stamp) setTimeout(()=> { stamp.classList.add('stamped'); playStampThud(); }, 300);
 
   const sandTop = document.getElementById('sandTop');
   const sandBottom = document.getElementById('sandBottom');
@@ -522,10 +570,21 @@ function shakePin(el){ el.classList.remove('shake'); void el.offsetWidth; el.cla
 function renderMerchant(){
   setHead(undefined, 'نظام الأقساط');
   app.innerHTML = `
-    <label>المبلغ المتبقي (دينار أردني)</label>
-    <input id="camount" type="number" inputmode="decimal" placeholder="0" min="0.01" max="1000000" step="0.01">
-    <label>ملاحظة للزبون (اختياري)</label>
-    <input id="cnote" placeholder="مثال: القسط القادم يوم 15 من الشهر" maxlength="120">
+    <label>ما الذي سيظهر للزبون؟</label>
+    <div style="display:flex;gap:8px">
+      <button type="button" id="modeAmountBtn" onclick="setEntryMode('amount')" style="flex:1;margin-top:0;padding:10px">مبلغ</button>
+      <button type="button" id="modeMsgBtn" onclick="setEntryMode('message')" style="flex:1;margin-top:0;padding:10px">رسالة نصية</button>
+    </div>
+    <div id="amountFields">
+      <label>المبلغ المتبقي (دينار أردني)</label>
+      <input id="camount" type="number" inputmode="decimal" placeholder="0" min="0.01" max="1000000" step="0.01">
+      <label>ملاحظة للزبون (اختياري)</label>
+      <input id="cnote" placeholder="مثال: القسط القادم يوم 15 من الشهر" maxlength="120">
+    </div>
+    <div id="messageFields" style="display:none">
+      <label>الرسالة التي ستظهر للزبون</label>
+      <textarea id="cmessage" maxlength="300" rows="4" placeholder="اكتب الرسالة هنا..." style="width:100%;padding:11px 13px;border:1px solid var(--line);border-radius:4px;background:#fffdf8;font:inherit;font-size:1rem;color:var(--ink);resize:vertical"></textarea>
+    </div>
     <label>مدة العرض</label>
     <select id="cmin"><option value="5">5 دقائق</option><option value="10">10 دقائق</option><option value="30" selected>30 دقيقة</option><option value="60">ساعة واحدة</option><option value="720">12 ساعة</option></select>
     <button id="mkBtn" onclick="makeLink()">إنشاء الرابط</button>
@@ -542,6 +601,21 @@ function renderMerchant(){
     <div style="text-align:center;margin-top:18px">
       <a href="#" onclick="merchantLogout(); return false;" style="font-size:.78rem;color:#9a8f78;text-decoration:none">🔓 خروج من صفحة المحل</a>
     </div>`;
+  setEntryMode('amount');
+}
+let entryMode = 'amount';
+function setEntryMode(mode){
+  entryMode = mode;
+  const amtFields = document.getElementById('amountFields');
+  const msgFields = document.getElementById('messageFields');
+  if (amtFields) amtFields.style.display = mode === 'amount' ? '' : 'none';
+  if (msgFields) msgFields.style.display = mode === 'message' ? '' : 'none';
+  const amtBtn = document.getElementById('modeAmountBtn');
+  const msgBtn = document.getElementById('modeMsgBtn');
+  const active = 'background:var(--ink);color:var(--paper);border:none';
+  const inactive = 'background:transparent;color:var(--ink);border:1px solid var(--line)';
+  if (amtBtn) amtBtn.style.cssText = 'flex:1;margin-top:0;padding:10px;' + (mode === 'amount' ? active : inactive);
+  if (msgBtn) msgBtn.style.cssText = 'flex:1;margin-top:0;padding:10px;' + (mode === 'message' ? active : inactive);
 }
 async function checkOpened(){
   if (!currentLinkId) return;
@@ -566,6 +640,8 @@ async function checkOpened(){
 function resetForm(){
   document.getElementById('camount').value = '';
   document.getElementById('cnote').value = '';
+  document.getElementById('cmessage').value = '';
+  setEntryMode('amount');
   generated = '';
   currentLinkId = '';
   const os = document.getElementById('openStatus'); if (os) os.textContent = '';
@@ -575,19 +651,27 @@ function resetForm(){
 let generated = '';
 let currentLinkId = '';
 async function makeLink(){
-  const raw = document.getElementById('camount').value.trim();
-  const amount = Number(raw);
-  if (!raw || !isFinite(amount)){ alert('أدخل مبلغًا صحيحًا'); return; }
-  if (amount <= 0){ alert('المبلغ يجب أن يكون أكبر من صفر'); return; }
-  if (amount > 1000000){ alert('المبلغ يتجاوز الحد المسموح'); return; }
-  if (amount > 1000){
-    const ok = confirm('المبلغ ' + amount.toLocaleString('ar') + ' دينار كبير نسبيًا — هل أنت متأكد أنه صحيح؟');
-    if (!ok) return;
+  let payload;
+  if (entryMode === 'message') {
+    const msg = document.getElementById('cmessage').value.trim();
+    if (!msg){ alert('أدخل نص الرسالة'); return; }
+    payload = { kind: 'message', message: msg };
+  } else {
+    const raw = document.getElementById('camount').value.trim();
+    const amount = Number(raw);
+    if (!raw || !isFinite(amount)){ alert('أدخل مبلغًا صحيحًا'); return; }
+    if (amount <= 0){ alert('المبلغ يجب أن يكون أكبر من صفر'); return; }
+    if (amount > 1000000){ alert('المبلغ يتجاوز الحد المسموح'); return; }
+    if (amount > 1000){
+      const ok = confirm('المبلغ ' + amount.toLocaleString('ar') + ' دينار كبير نسبيًا — هل أنت متأكد أنه صحيح؟');
+      if (!ok) return;
+    }
+    payload = { kind: 'amount', amount: amount, note: document.getElementById('cnote').value.trim() };
   }
   const btn = document.getElementById('mkBtn');
   btn.disabled = true; btn.textContent = 'جارٍ الإنشاء...';
   try {
-    const res = await fetch('/.netlify/functions/create', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ token: sessionToken, amount: amount, note: document.getElementById('cnote').value.trim(), minutes: parseInt(document.getElementById('cmin').value) }) });
+    const res = await fetch('/.netlify/functions/create', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(Object.assign({ token: sessionToken, minutes: parseInt(document.getElementById('cmin').value) }, payload)) });
     btn.disabled = false; btn.textContent = 'إنشاء الرابط';
     if (!res.ok){ if (res.status === 401){ alert('انتهت الجلسة، أعد الدخول'); location.reload(); return; } alert('تعذر إنشاء الرابط، حاول مجددًا'); return; }
     const out = await res.json();
@@ -609,6 +693,7 @@ function copyLink(){
 function shareWhatsApp(){ window.open('https://wa.me/?text=' + encodeURIComponent('كشف المبلغ المتبقي:\n' + generated), '_blank'); }
 function selectUrl(el){ const range = document.createRange(); range.selectNodeContents(el); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range); }
 function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function escapeHtmlMultiline(s){ return escapeHtml(s).replace(/\n/g, '<br>'); }
 </script>
 </body>
 </html>

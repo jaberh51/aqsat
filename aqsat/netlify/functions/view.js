@@ -49,7 +49,17 @@ exports.handler = async (event) => {
     }
   } catch (e) { return resp(503, { error: 'unavailable' }); }
 
+  // البيانات القديمة (قبل إضافة خيار "رسالة نصية") لا تحمل حقل kind إطلاقًا —
+  // تُعامَل كـ"مبلغ" افتراضيًا للتوافق الخلفي.
+  if (data.kind === 'message') {
+    return resp(200, {
+      kind: 'message',
+      msg: data.msg,
+      left: Math.max(0, data.exp - Date.now())
+    });
+  }
   return resp(200, {
+    kind: 'amount',
     a: data.a,
     m: data.m,
     left: Math.max(0, data.exp - Date.now())

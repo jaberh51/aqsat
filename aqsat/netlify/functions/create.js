@@ -69,21 +69,32 @@ exports.handler = async (event) => {
   // إنشاء رابط: يتطلب تذكرة جلسة صالحة بدل الرمز السري
   if (!verifyToken(b.token)) return resp(401, { error: 'auth' });
 
-  const amount = Number(b.amount);
-  if (!isFinite(amount) || amount <= 0 || amount > 1000000)
-    return resp(400, { error: 'amount' });
   const minutes = [5, 10, 30, 60, 720].includes(b.minutes) ? b.minutes : 5;
-  const note = String(b.note || '').slice(0, 120);
   const id = crypto.randomBytes(9).toString('base64url');
 
-  // لا يبدأ عدّاد مدة العرض الآن — يبدأ عند أول فتح ناجح من الزبون (انظر view.js).
-  // سقف أقصى قدره 24 ساعة لانتظار أول فتح، عبر TTL على المفتاح نفسه.
-  const data = {
-    a: Math.round(amount * 100) / 100,
-    m: note,
-    minutes: minutes,
-    createdAt: Date.now()
-  };
+  // نوعان من المحتوى المعروض للزبون: مبلغ رقمي (الافتراضي، كما كان دائمًا)، أو
+  // رسالة نصية حرة بدلًا منه (خيار جديد). كل من الاثنين مستقل تمامًا عن الآخر.
+  const kind = b.kind === 'message' ? 'message' : 'amount';
+  let data;
+  if (kind === 'message') {
+    const message = String(b.message || '').trim().slice(0, 300);
+    if (!message) return resp(400, { error: 'message' });
+    data = { kind: 'message', msg: message, minutes: minutes, createdAt: Date.now() };
+  } else {
+    const amount = Number(b.amount);
+    if (!isFinite(amount) || amount <= 0 || amount > 1000000)
+      return resp(400, { error: 'amount' });
+    const note = String(b.note || '').slice(0, 120);
+    // لا يبدأ عدّاد مدة العرض الآن — يبدأ عند أول فتح ناجح من الزبون (انظر view.js).
+    // سقف أقصى قدره 24 ساعة لانتظار أول فتح، عبر TTL على المفتاح نفسه.
+    data = {
+      kind: 'amount',
+      a: Math.round(amount * 100) / 100,
+      m: note,
+      minutes: minutes,
+      createdAt: Date.now()
+    };
+  }
   const MAX_WAIT_SEC = 24 * 60 * 60;
   try {
     await R('/set/d:' + id + '/' + encodeURIComponent(JSON.stringify(data)) + '?EX=' + MAX_WAIT_SEC);
