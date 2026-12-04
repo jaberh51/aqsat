@@ -125,6 +125,9 @@ function setHead(title, sub){
     const s = document.getElementById('headSub');
     if (t && title !== undefined) t.textContent = title;
     if (s && sub !== undefined) s.textContent = sub;
+    // عنوان فارغ = إخفاء الترويسة كاملة (شاشة الرابط المنتهي)؛ أي عنوان آخر يُعيدها
+    const h = document.querySelector('.head');
+    if (h) h.style.display = (title === '') ? 'none' : '';
   } catch(e){}
 }
 let sessionToken = '';
@@ -520,13 +523,13 @@ function renderCustomerMessageView(message, end, totalMs, id, token){
 function renderGone(){
   const curId = location.hash.slice(1);
   if (curId) markGone(curId);
-  setHead('نظام الأقساط', '');
+  setHead('', '');
   const r = REMINDERS[Math.floor(Math.random() * REMINDERS.length)];
   app.innerHTML = `
     <div class="expired">
       <div class="x">✕</div>
       <h2>هذا الرابط لم يعد متاحًا</h2>
-      <p>يرجى طلب رابط جديد من المحل.</p>
+      <p>يرجى طلب رابط جديد.</p>
       <div class="reminder"><div class="rtext">${r.t}</div><div class="rsrc">${r.s}</div></div>
     </div>`;
 }
