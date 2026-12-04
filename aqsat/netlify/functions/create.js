@@ -96,12 +96,16 @@ exports.handler = async (event) => {
       createdAt: Date.now()
     };
   }
+  // حد اختياري لعدد مرات العرض خلال المدة؛ قيمة غير مدعومة تُهمَل (= بلا حد، كما كان دائمًا)
+  const maxViews = [1, 2, 3, 5, 10].includes(b.maxViews) ? b.maxViews : 0;
+  if (maxViews) data.maxViews = maxViews;
   const MAX_WAIT_SEC = 24 * 60 * 60;
   try {
     await R('/set/d:' + id + '/' + encodeURIComponent(JSON.stringify(data)) + '?EX=' + MAX_WAIT_SEC);
   } catch (e) { return resp(503, { error: 'unavailable' }); }
 
   // رمز التتبع: يخص الرسائل النصية فقط (يُدمَج لاحقًا في نص الرسالة المعروض للزبون)
-  if (kind === 'message') return resp(200, { id, minutes, tag: canary.tagFor(id) });
-  return resp(200, { id, minutes });
+  const extra = maxViews ? { maxViews } : {};
+  if (kind === 'message') return resp(200, Object.assign({ id, minutes, tag: canary.tagFor(id) }, extra));
+  return resp(200, Object.assign({ id, minutes }, extra));
 };

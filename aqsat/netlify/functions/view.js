@@ -37,6 +37,7 @@ async function handleDone(event) {
     if (!d1 || d1.error) return resp(503, { error: 'unavailable' });
     const d2 = await R('/del/own:' + id);
     if (!d2 || d2.error) return resp(503, { error: 'unavailable' });
+    try { await R('/del/views:' + id); } catch (e) { /* عدّاد المرات ينتهي بمدته على أي حال */ }
   } catch (e) { return resp(503, { error: 'unavailable' }); }
   return resp(200, { ok: true });
 }
@@ -50,6 +51,7 @@ exports.handler = async (event) => {
   if (!/^[A-Za-z0-9_-]{10,64}$/.test(token)) return resp(400, { error: 'notoken' });
 
   let data;
+  let viewsLeft = null;
   try {
     const g = await R('/get/d:' + id);
     if (!g.result) return resp(410, { error: 'gone' });
@@ -79,21 +81,40 @@ exports.handler = async (event) => {
       await R('/del/own:' + id);
       return resp(410, { error: 'gone' });
     }
+
+    // حد عدد مرات العرض (اختياري، يحدّده المحل عند الإنشاء). يُحتسب فقط بعد نجاح فحص
+    // الجهاز المالك والمدة، فلا يستطيع جهاز آخر استهلاك مرات العرض. العدّ بـINCR ذرّي.
+    // وإن تعذّر العدّ فعليًا (خطأ Redis) نرفض بدل أن نسمح بعرض بلا حد: يفشل مغلقًا.
+    const maxViews = Number(data.maxViews) || 0;
+    if (maxViews > 0) {
+      const c = await R('/incr/views:' + id);
+      if (!c || typeof c.result !== 'number') return resp(503, { error: 'unavailable' });
+      if (c.result > maxViews) {
+        await Promise.allSettled([R('/del/d:' + id), R('/del/own:' + id), R('/del/views:' + id)]);
+        return resp(410, { error: 'gone' });
+      }
+      viewsLeft = maxViews - c.result;
+      // مفتاح العدّاد يُنظَّف مع نهاية المدة (أفضل محاولة؛ يُعاد ضبطه مع كل عرض)
+      const remainSec = Math.max(1, Math.ceil((data.exp - Date.now()) / 1000) + 10);
+      try { await R('/expire/views:' + id + '/' + remainSec); } catch (e) { /* أفضل محاولة */ }
+    }
   } catch (e) { return resp(503, { error: 'unavailable' }); }
+
+  const viewsInfo = viewsLeft === null ? {} : { viewsLeft: viewsLeft, maxViews: Number(data.maxViews) };
 
   // البيانات القديمة (قبل إضافة خيار "رسالة نصية") لا تحمل حقل kind إطلاقًا —
   // تُعامَل كـ"مبلغ" افتراضيًا للتوافق الخلفي.
   if (data.kind === 'message') {
-    return resp(200, {
+    return resp(200, Object.assign({
       kind: 'message',
       msg: canary.stamp(data.msg, id),
       left: Math.max(0, data.exp - Date.now())
-    });
+    }, viewsInfo));
   }
-  return resp(200, {
+  return resp(200, Object.assign({
     kind: 'amount',
     a: data.a,
     m: data.m,
     left: Math.max(0, data.exp - Date.now())
-  });
+  }, viewsInfo));
 };

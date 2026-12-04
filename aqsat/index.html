@@ -361,11 +361,24 @@ async function revealAmount(id){
     const end = Date.now() + d.left;
     if (d.kind === 'message') { renderCustomerMessageView(d.msg, end, d.left, id, token); }
     else { renderCustomerView(d.a, end, d.m, d.left); }
+    showViewsNote(d.viewsLeft, d.maxViews);
   } catch(e){
     revealing = false;
     if (btn){ btn.disabled = false; btn.textContent = 'اضغط لعرض المبلغ'; btn.style.pointerEvents = ''; }
     if (errEl){ errEl.textContent = 'لا يوجد اتصال بالإنترنت. حاول مجددًا.'; errEl.style.display = 'block'; }
   }
+}
+function showViewsNote(left, max){
+  if (typeof left !== 'number' || !max) return;
+  const v = document.getElementById('custView');
+  if (!v) return;
+  const p = document.createElement('p');
+  p.id = 'viewsNote';
+  p.style.cssText = 'font-size:.78rem;color:var(--gold);font-weight:500;text-align:center;margin-top:16px';
+  p.textContent = left === 0
+    ? 'هذه آخر مرة يمكنك فيها عرض هذا الكشف.'
+    : 'مرات العرض المتبقية: ' + left.toLocaleString('ar') + ' من ' + max.toLocaleString('ar');
+  v.appendChild(p);
 }
 function markGone(id){ try { sessionStorage.setItem('x:' + id, '1'); localStorage.removeItem('dev:' + id); } catch(e){} }
 function renderDeviceMismatch(){
@@ -610,6 +623,8 @@ function renderMerchant(){
     </div>
     <label>مدة العرض</label>
     <select id="cmin"><option value="5">5 دقائق</option><option value="10">10 دقائق</option><option value="30" selected>30 دقيقة</option><option value="60">ساعة واحدة</option><option value="720">12 ساعة</option></select>
+    <label>عدد مرات العرض خلال المدة</label>
+    <select id="cviews"><option value="0" selected>بلا حد (طوال المدة)</option><option value="1">مرة واحدة</option><option value="2">مرتان</option><option value="3">3 مرات</option><option value="5">5 مرات</option><option value="10">10 مرات</option></select>
     <button id="mkBtn" onclick="makeLink()">إنشاء الرابط</button>
     <div class="linkbox" id="lb">
       <div class="url" id="url" onclick="selectUrl(this)" title="اضغط لتحديد الرابط"></div>
@@ -619,7 +634,7 @@ function renderMerchant(){
       <button class="newbtn" onclick="checkOpened()" id="checkBtn">🔍 هل فتح الزبون الرابط؟</button>
       <div id="openStatus" style="text-align:center;font-size:.82rem;margin-top:8px;font-weight:500"></div>
       <button class="newbtn" onclick="resetForm()">إنشاء رابط جديد</button>
-      <div class="hint">🔒 الرابط يعمل بلا حدود على جهاز الزبون الذي يفتحه أولًا فقط، طوال مدة العرض. لن يعمل إن أُرسل لجهاز آخر. يُحذف المبلغ نهائيًا من قاعدة البيانات عند انتهاء المدة.<br>💡 تذكير: بعد انتهاء صلاحية الكشف، يُستحسن حذف رسالة الرابط من محادثة واتساب لتنظيم المحادثة.</div>
+      <div class="hint">🔒 الرابط يعمل على جهاز الزبون الذي يفتحه أولًا فقط، طوال مدة العرض (أو حتى استنفاد عدد مرات العرض إن حدّدتَه). لن يعمل إن أُرسل لجهاز آخر. يُحذف المبلغ نهائيًا من قاعدة البيانات عند انتهاء المدة.<br>💡 تذكير: بعد انتهاء صلاحية الكشف، يُستحسن حذف رسالة الرابط من محادثة واتساب لتنظيم المحادثة.</div>
     </div>
     <div style="text-align:center;margin-top:18px">
       <a href="#" onclick="merchantLogout(); return false;" style="font-size:.78rem;color:#9a8f78;text-decoration:none">🔓 خروج من صفحة المحل</a>
@@ -694,7 +709,7 @@ async function makeLink(){
   const btn = document.getElementById('mkBtn');
   btn.disabled = true; btn.textContent = 'جارٍ الإنشاء...';
   try {
-    const res = await fetch('/.netlify/functions/create', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(Object.assign({ token: sessionToken, minutes: parseInt(document.getElementById('cmin').value) }, payload)) });
+    const res = await fetch('/.netlify/functions/create', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(Object.assign({ token: sessionToken, minutes: parseInt(document.getElementById('cmin').value), maxViews: parseInt(document.getElementById('cviews').value) }, payload)) });
     btn.disabled = false; btn.textContent = 'إنشاء الرابط';
     if (!res.ok){ if (res.status === 401){ alert('انتهت الجلسة، أعد الدخول'); location.reload(); return; } alert('تعذر إنشاء الرابط، حاول مجددًا'); return; }
     const out = await res.json();
@@ -703,7 +718,7 @@ async function makeLink(){
     document.getElementById('url').textContent = generated;
     const minTxt = out.minutes >= 60 ? (out.minutes / 60) + ' ساعة' : out.minutes + ' دقيقة';
     const refCode = out.id.slice(-4).toUpperCase();
-    document.getElementById('confirmSettings').innerHTML = 'تم الإنشاء — المدة: ' + minTxt + ' (تبدأ من لحظة فتح الزبون للرابط فعليًا، وتسقط تلقائيًا إن لم يُفتح خلال 24 ساعة) | يعمل على جهاز الزبون فقط<br><span style="font-weight:700">الرقم المرجعي: #' + refCode + '</span>' + (out.tag !== undefined ? '<br><span style="font-weight:700">رمز التتبع: ' + out.tag + '</span> <span style="font-weight:400">(دوّنه مع اسم الزبون — يكشف مصدر أي نص مسرَّب)</span>' : '');
+    document.getElementById('confirmSettings').innerHTML = 'تم الإنشاء — المدة: ' + minTxt + ' (تبدأ من لحظة فتح الزبون للرابط فعليًا، وتسقط تلقائيًا إن لم يُفتح خلال 24 ساعة) | يعمل على جهاز الزبون فقط' + (out.maxViews ? ' | عدد مرات العرض: ' + out.maxViews + ' (كل ضغطة على "عرض" تُحتسب مرة)' : '') + '<br><span style="font-weight:700">الرقم المرجعي: #' + refCode + '</span>' + (out.tag !== undefined ? '<br><span style="font-weight:700">رمز التتبع: ' + out.tag + '</span> <span style="font-weight:400">(دوّنه مع اسم الزبون — يكشف مصدر أي نص مسرَّب)</span>' : '');
     const os = document.getElementById('openStatus'); if (os) os.textContent = '';
     document.getElementById('lb').classList.add('show');
   } catch(e){ btn.disabled = false; btn.textContent = 'إنشاء الرابط'; alert('تعذر الاتصال بالخادم'); }
