@@ -532,6 +532,10 @@ function renderGone(){
       <p>يرجى طلب رابط جديد.</p>
       <div class="reminder"><div class="rtext">${r.t}</div><div class="rsrc">${r.s}</div></div>
     </div>`;
+  // الضغط على رسالة الانتهاء ينقل الزبون إلى مسار غير موجود فيُعرض 404 حقيقي (404.html)،
+  // ويُستبدل العنوان في السجل فلا يبقى رقم الرابط ظاهرًا في شريط العنوان.
+  const ex = app.querySelector('.expired');
+  if (ex) ex.addEventListener('click', () => { location.replace('/page-not-found'); });
 }
 function tryRestoreMerchantSession(){
   try {
