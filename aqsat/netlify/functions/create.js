@@ -95,6 +95,25 @@ exports.handler = async (event) => {
   // إنشاء رابط: يتطلب تذكرة جلسة صالحة بدل الرمز السري
   if (!verifyToken(b.token)) return resp(401, { error: 'auth' });
 
+  // إلغاء رابط فورًا (يتطلب تذكرة الجلسة نفسها): يحذف بيانات الرابط فيرى الزبون "لم يعد متاحًا".
+  // لا نعلن النجاح إلا بعد التأكد أن الحذف تم فعلًا (وإعادة الحذف إن عاد المفتاح بسبب فتح متزامن).
+  if (b.revoke) {
+    const rid = String(b.id || '');
+    if (!/^[A-Za-z0-9_-]{6,24}$/.test(rid)) return resp(400, { error: 'badid' });
+    try {
+      let existed = false;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const rs = await Promise.all(['d:', 'own:', 'views:'].map(pf => R('/del/' + pf + rid)));
+        if (rs.some(x => !x || x.error)) return resp(503, { error: 'unavailable' });
+        if (attempt === 0) existed = rs[0].result === 1;
+        const chk = await R('/get/d:' + rid);
+        if (!chk || chk.error) return resp(503, { error: 'unavailable' });
+        if (!chk.result) return resp(200, { ok: true, existed });
+      }
+      return resp(503, { error: 'unavailable' });
+    } catch (e) { return resp(503, { error: 'unavailable' }); }
+  }
+
   const minutes = [5, 10, 30, 60, 720].includes(b.minutes) ? b.minutes : 5;
   const id = crypto.randomBytes(9).toString('base64url');
 

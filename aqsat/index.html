@@ -647,6 +647,7 @@ function renderMerchant(){
       <button class="wabtn" onclick="shareWhatsApp()">إرسال مباشرة عبر واتساب</button>
       <button class="newbtn" onclick="checkOpened()" id="checkBtn">🔍 هل فتح الزبون الرابط؟</button>
       <div id="openStatus" style="text-align:center;font-size:.82rem;margin-top:8px;font-weight:500"></div>
+      <button class="newbtn" onclick="revokeLink()" id="revokeBtn" style="color:var(--accent);border-color:var(--accent)">🚫 إلغاء الرابط الآن</button>
       <button class="newbtn" onclick="resetForm()">إنشاء رابط جديد</button>
       <div class="hint">🔒 الرابط يعمل على جهاز الزبون الذي يفتحه أولًا فقط، طوال مدة العرض (أو حتى استنفاد عدد مرات العرض إن حدّدتَه). لن يعمل إن أُرسل لجهاز آخر. يُحذف المبلغ نهائيًا من قاعدة البيانات عند انتهاء المدة.<br>💡 تذكير: بعد انتهاء صلاحية الكشف، يُستحسن حذف رسالة الرابط من محادثة واتساب لتنظيم المحادثة.</div>
     </div>
@@ -688,7 +689,35 @@ async function checkOpened(){
     if (out){ out.textContent = 'تعذر الاتصال بالخادم'; out.style.color = 'var(--accent)'; }
   }
 }
+let revokeArmed = false, revokeTimer = null;
+async function revokeLink(){
+  if (!currentLinkId) return;
+  const btn = document.getElementById('revokeBtn');
+  const out = document.getElementById('openStatus');
+  // ضغطتان للتأكيد (تجنبًا للإلغاء بالخطأ)
+  if (!revokeArmed){
+    revokeArmed = true;
+    btn.textContent = 'اضغط مرة أخرى لتأكيد الإلغاء';
+    clearTimeout(revokeTimer);
+    revokeTimer = setTimeout(() => { revokeArmed = false; btn.textContent = '🚫 إلغاء الرابط الآن'; }, 4000);
+    return;
+  }
+  revokeArmed = false; clearTimeout(revokeTimer);
+  btn.disabled = true; btn.textContent = 'جارٍ الإلغاء...';
+  try {
+    const res = await fetch('/.netlify/functions/create', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ token: sessionToken, revoke: true, id: currentLinkId }) });
+    if (res.status === 401){ alert('انتهت الجلسة، أعد الدخول'); location.reload(); return; }
+    if (!res.ok){ btn.disabled = false; btn.textContent = '🚫 إلغاء الرابط الآن'; if (out){ out.textContent = 'تعذر الإلغاء الآن، حاول مجددًا'; out.style.color = 'var(--accent)'; } return; }
+    btn.textContent = '🚫 أُلغي الرابط';
+    if (out){ out.textContent = '✅ تم إلغاء الرابط — لن يعمل عند الزبون'; out.style.color = 'var(--ok)'; }
+  } catch(e){
+    btn.disabled = false; btn.textContent = '🚫 إلغاء الرابط الآن';
+    if (out){ out.textContent = 'تعذر الاتصال بالخادم'; out.style.color = 'var(--accent)'; }
+  }
+}
 function resetForm(){
+  revokeArmed = false; clearTimeout(revokeTimer);
+  const rb = document.getElementById('revokeBtn'); if (rb){ rb.disabled = false; rb.textContent = '🚫 إلغاء الرابط الآن'; }
   document.getElementById('camount').value = '';
   document.getElementById('cnote').value = '';
   document.getElementById('cmessage').value = '';
@@ -731,6 +760,7 @@ async function makeLink(){
     const refCode = out.id.slice(-4).toUpperCase();
     document.getElementById('confirmSettings').innerHTML = 'تم الإنشاء — المدة: ' + minTxt + ' (تبدأ من لحظة فتح الزبون للرابط فعليًا، وتسقط تلقائيًا إن لم يُفتح خلال 24 ساعة) | يعمل على جهاز الزبون فقط' + (out.maxViews ? ' | عدد مرات العرض: ' + out.maxViews + ' (كل ضغطة على "عرض" تُحتسب مرة)' : '') + '<br><span style="font-weight:700">الرقم المرجعي: #' + refCode + '</span>' + (out.tag !== undefined ? '<br><span style="font-weight:700">رمز التتبع: ' + out.tag + '</span> <span style="font-weight:400">(دوّنه مع اسم الزبون — يكشف مصدر أي نص مسرَّب)</span>' : '');
     const os = document.getElementById('openStatus'); if (os) os.textContent = '';
+    revokeArmed = false; const rb = document.getElementById('revokeBtn'); if (rb){ rb.disabled = false; rb.textContent = '🚫 إلغاء الرابط الآن'; }
     document.getElementById('lb').classList.add('show');
   } catch(e){ btn.disabled = false; btn.textContent = 'إنشاء الرابط'; alert('تعذر الاتصال بالخادم'); }
 }
