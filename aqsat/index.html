@@ -360,25 +360,11 @@ async function revealAmount(id){
     const d = await res.json();
     const end = Date.now() + d.left;
     if (d.kind === 'message') { renderCustomerMessageView(d.msg, end, d.left, id, token); }
-    else { renderCustomerView(d.a, end, d.m, d.left); }
-    showViewsNote(d.viewsLeft, d.maxViews);
-  } catch(e){
+    else { renderCustomerView(d.a, end, d.m, d.left); }  } catch(e){
     revealing = false;
     if (btn){ btn.disabled = false; btn.textContent = 'اضغط لعرض المبلغ'; btn.style.pointerEvents = ''; }
     if (errEl){ errEl.textContent = 'لا يوجد اتصال بالإنترنت. حاول مجددًا.'; errEl.style.display = 'block'; }
   }
-}
-function showViewsNote(left, max){
-  if (typeof left !== 'number' || !max) return;
-  const v = document.getElementById('custView');
-  if (!v) return;
-  const p = document.createElement('p');
-  p.id = 'viewsNote';
-  p.style.cssText = 'font-size:.78rem;color:var(--gold);font-weight:500;text-align:center;margin-top:16px';
-  p.textContent = left === 0
-    ? 'هذه آخر مرة يمكنك فيها عرض هذا الكشف.'
-    : 'مرات العرض المتبقية: ' + left.toLocaleString('ar') + ' من ' + max.toLocaleString('ar');
-  v.appendChild(p);
 }
 function markGone(id){ try { sessionStorage.setItem('x:' + id, '1'); localStorage.removeItem('dev:' + id); } catch(e){} }
 function renderDeviceMismatch(){

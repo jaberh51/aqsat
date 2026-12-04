@@ -51,7 +51,6 @@ exports.handler = async (event) => {
   if (!/^[A-Za-z0-9_-]{10,64}$/.test(token)) return resp(400, { error: 'notoken' });
 
   let data;
-  let viewsLeft = null;
   try {
     const g = await R('/get/d:' + id);
     if (!g.result) return resp(410, { error: 'gone' });
@@ -93,28 +92,25 @@ exports.handler = async (event) => {
         await Promise.allSettled([R('/del/d:' + id), R('/del/own:' + id), R('/del/views:' + id)]);
         return resp(410, { error: 'gone' });
       }
-      viewsLeft = maxViews - c.result;
       // مفتاح العدّاد يُنظَّف مع نهاية المدة (أفضل محاولة؛ يُعاد ضبطه مع كل عرض)
       const remainSec = Math.max(1, Math.ceil((data.exp - Date.now()) / 1000) + 10);
       try { await R('/expire/views:' + id + '/' + remainSec); } catch (e) { /* أفضل محاولة */ }
     }
   } catch (e) { return resp(503, { error: 'unavailable' }); }
 
-  const viewsInfo = viewsLeft === null ? {} : { viewsLeft: viewsLeft, maxViews: Number(data.maxViews) };
-
   // البيانات القديمة (قبل إضافة خيار "رسالة نصية") لا تحمل حقل kind إطلاقًا —
   // تُعامَل كـ"مبلغ" افتراضيًا للتوافق الخلفي.
   if (data.kind === 'message') {
-    return resp(200, Object.assign({
+    return resp(200, {
       kind: 'message',
       msg: canary.stamp(data.msg, id),
       left: Math.max(0, data.exp - Date.now())
-    }, viewsInfo));
+    });
   }
-  return resp(200, Object.assign({
+  return resp(200, {
     kind: 'amount',
     a: data.a,
     m: data.m,
     left: Math.max(0, data.exp - Date.now())
-  }, viewsInfo));
+  });
 };
