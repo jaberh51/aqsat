@@ -1,3 +1,4 @@
+const canary = require('./lib/canary');
 const R = async (cmd) => {
   const res = await fetch(process.env.UPSTASH_REDIS_REST_URL + cmd, {
     headers: { Authorization: 'Bearer ' + process.env.UPSTASH_REDIS_REST_TOKEN }
@@ -10,7 +11,38 @@ const resp = (statusCode, obj) => ({
   body: JSON.stringify(obj)
 });
 
+// إغلاق الكشف بعد القراءة ("قراءة واحدة"): يخص الرسائل النصية فقط. يتحقق من أن الطالب
+// هو الجهاز المالك ثم يحذف بيانات الرابط فورًا، ولا يعلن النجاح إلا بعد تأكّد الحذف فعلًا.
+async function handleDone(event) {
+  let b;
+  try { b = JSON.parse(event.body || '{}'); }
+  catch { return resp(400, { error: 'bad' }); }
+  const id = String(b.id || '');
+  const token = String(b.t || '').trim();
+  if (b.done !== true) return resp(400, { error: 'bad' });
+  if (!/^[A-Za-z0-9_-]{6,24}$/.test(id)) return resp(410, { error: 'gone' });
+  if (!/^[A-Za-z0-9_-]{10,64}$/.test(token)) return resp(400, { error: 'notoken' });
+  try {
+    const g = await R('/get/d:' + id);
+    if (g && g.error) return resp(503, { error: 'unavailable' });
+    if (!g.result) return resp(410, { error: 'gone' });
+    let data;
+    try { data = JSON.parse(g.result); }
+    catch { return resp(410, { error: 'gone' }); }
+    if (data.kind !== 'message') return resp(400, { error: 'notallowed' });
+    const owner = await R('/get/own:' + id);
+    if (owner && owner.error) return resp(503, { error: 'unavailable' });
+    if (!owner.result || owner.result !== token) return resp(403, { error: 'device' });
+    const d1 = await R('/del/d:' + id);
+    if (!d1 || d1.error) return resp(503, { error: 'unavailable' });
+    const d2 = await R('/del/own:' + id);
+    if (!d2 || d2.error) return resp(503, { error: 'unavailable' });
+  } catch (e) { return resp(503, { error: 'unavailable' }); }
+  return resp(200, { ok: true });
+}
+
 exports.handler = async (event) => {
+  if (event.httpMethod === 'POST') return handleDone(event);
   const qs = event.queryStringParameters || {};
   const id = qs.id || '';
   const token = (qs.t || '').trim();
@@ -54,7 +86,7 @@ exports.handler = async (event) => {
   if (data.kind === 'message') {
     return resp(200, {
       kind: 'message',
-      msg: data.msg,
+      msg: canary.stamp(data.msg, id),
       left: Math.max(0, data.exp - Date.now())
     });
   }

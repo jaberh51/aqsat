@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const canary = require('./lib/canary');
 const R = async (cmd) => {
   const res = await fetch(process.env.UPSTASH_REDIS_REST_URL + cmd, {
     headers: { Authorization: 'Bearer ' + process.env.UPSTASH_REDIS_REST_TOKEN }
@@ -100,5 +101,7 @@ exports.handler = async (event) => {
     await R('/set/d:' + id + '/' + encodeURIComponent(JSON.stringify(data)) + '?EX=' + MAX_WAIT_SEC);
   } catch (e) { return resp(503, { error: 'unavailable' }); }
 
+  // رمز التتبع: يخص الرسائل النصية فقط (يُدمَج لاحقًا في نص الرسالة المعروض للزبون)
+  if (kind === 'message') return resp(200, { id, minutes, tag: canary.tagFor(id) });
   return resp(200, { id, minutes });
 };
