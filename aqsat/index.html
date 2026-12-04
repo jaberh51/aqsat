@@ -131,6 +131,12 @@ function setHead(title, sub){
   } catch(e){}
 }
 let sessionToken = '';
+// متغيّرات الحالة تُعرَّف هنا (قبل كود البدء) وإلا فشل الوصول إليها عند بدء التشغيل (TDZ)
+let revealing = false;
+let closing = false;
+let entryMode = 'amount';
+let generated = '';
+let currentLinkId = '';
 const REMINDERS = [
   {
     "t": "﴿إِنَّ اللَّهَ يَأْمُرُكُمْ أَن تُؤَدُّوا الْأَمَانَاتِ إِلَىٰ أَهْلِهَا﴾",
@@ -303,9 +309,22 @@ window.addEventListener('error', function(ev){
     document.body.appendChild(box);
   } catch(e){}
 });
+// صفحة المحل مخفية: لا تظهر شاشة الدخول إلا للجهاز الذي فُعّل بمفتاح التاجر مرة واحدة
+// (رابط يحوي #k=...). المفتاح يُحفظ في الجهاز ويُمسح من شريط العنوان فورًا؛ والخادم يتحقق منه أيضًا.
+function getMerchantKey(){ try { return localStorage.getItem('mkey') || ''; } catch(e){ return ''; } }
+function goNotFound(){ location.replace('/page-not-found'); }
 const id = location.hash.slice(1);
 try {
-  if (id) { openCustomer(id); } else { tryRestoreMerchantSession(); }
+  if (id.indexOf('k=') === 0) {
+    const key = id.slice(2);
+    if (/^[A-Za-z0-9_-]{16,128}$/.test(key)) {
+      try { localStorage.setItem('mkey', key); } catch(e){}
+      history.replaceState(null, '', location.pathname);
+      tryRestoreMerchantSession();
+    } else { goNotFound(); }
+  } else if (id) { openCustomer(id); }
+  else if (getMerchantKey()) { tryRestoreMerchantSession(); }
+  else { goNotFound(); }
 } catch(err){
   window.dispatchEvent(new ErrorEvent('error', { message: 'بدء التشغيل: ' + (err && err.message ? err.message : err) }));
 }
@@ -345,7 +364,6 @@ function renderRevealGate(id){
       <p id="revealErr" style="color:var(--accent);font-size:.8rem;text-align:center;margin-top:14px;display:none"></p>
     </div>`;
 }
-let revealing = false;
 async function revealAmount(id){
   if (revealing) return;
   revealing = true;
@@ -450,7 +468,6 @@ function renderCustomerView(amount, end, note, totalMs){
   }
   tick();
 }
-let closing = false;
 async function closeMessage(id, token){
   if (closing) return;
   if (!confirm('بعد الإغلاق لن تستطيع فتح الرسالة مرة أخرى. هل قرأتها وتريد إغلاقها الآن؟')) return;
@@ -583,7 +600,7 @@ async function checkPin(){
   if (!val) return;
   btn.disabled = true; btn.textContent = 'جارٍ التحقق...';
   try {
-    const res = await fetch('/.netlify/functions/create', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({pin: val, check: true}) });
+    const res = await fetch('/.netlify/functions/create', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({pin: val, check: true, k: getMerchantKey()}) });
     btn.disabled = false; btn.textContent = 'دخول';
     if (res.ok){
       const out = await res.json();
@@ -591,7 +608,11 @@ async function checkPin(){
       try { localStorage.setItem('mses', JSON.stringify({tok: out.token, t: Date.now()})); } catch(e){}
       renderMerchant();
     }
-    else if (res.status === 429){ err.textContent = 'محاولات كثيرة. حاول بعد 5 دقائق'; err.style.display = 'block'; shakePin(pinEl); }
+    else if (res.status === 429){ err.textContent = 'محاولات كثيرة. حاول بعد 15 دقيقة'; err.style.display = 'block'; shakePin(pinEl); }
+    else if (res.status === 401 && (await res.json().catch(() => ({}))).error === 'key'){
+      try { localStorage.removeItem('mkey'); } catch(e){}
+      goNotFound();
+    }
     else { err.textContent = 'الرمز غير صحيح'; err.style.display = 'block'; pinEl.value = ''; shakePin(pinEl); pinEl.focus(); }
   } catch(e){ btn.disabled = false; btn.textContent = 'دخول'; err.textContent = 'تعذر الاتصال بالخادم'; err.style.display = 'block'; }
 }
@@ -634,7 +655,6 @@ function renderMerchant(){
     </div>`;
   setEntryMode('amount');
 }
-let entryMode = 'amount';
 function setEntryMode(mode){
   entryMode = mode;
   const amtFields = document.getElementById('amountFields');
@@ -679,8 +699,6 @@ function resetForm(){
   document.getElementById('lb').classList.remove('show');
   document.getElementById('camount').focus();
 }
-let generated = '';
-let currentLinkId = '';
 async function makeLink(){
   let payload;
   if (entryMode === 'message') {

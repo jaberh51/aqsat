@@ -46,15 +46,39 @@ exports.handler = async (event) => {
 
   let rl;
   try {
-    const ip = ((event.headers['x-forwarded-for'] || '').split(',')[0] || 'x').trim();
+    // عنوان العميل: نفضّل الترويسة التي تضعها Netlify نفسها (لا يستطيع العميل تزويرها)،
+    // وX-Forwarded-For مجرد احتياط لأن العميل يستطيع كتابة أول عنصر فيه بحرية.
+    const ip = (event.headers['x-nf-client-connection-ip'] ||
+      (event.headers['x-forwarded-for'] || '').split(',')[0] || 'x').trim() || 'x';
     const rlKey = 'rl:' + encodeURIComponent(ip);
     rl = await R('/incr/' + rlKey);
     if (rl.result === 1) await R('/expire/' + rlKey + '/300');
   } catch (e) { return resp(503, { error: 'unavailable' }); }
   if (rl.result > 15) return resp(429, { error: 'locked' });
 
-  // تسجيل الدخول: يتطلب الرمز السري نفسه مرة واحدة، ثم يُصدر تذكرة جلسة
+  // تسجيل الدخول: يتطلب مفتاح التاجر (من المتغيّر MERCHANT_KEY) ثم الرمز السري، ثم يُصدر تذكرة جلسة
   if (b.check) {
+    // 1) مفتاح التاجر: يُفحص قبل أي عملية مكلفة. إن لم يُضبط المتغيّر نتجاوز الفحص
+    //    (توافق خلفي حتى لا يُقفل المتجر بالخطأ).
+    const mk = process.env.MERCHANT_KEY;
+    if (mk) {
+      const h = (x) => crypto.createHash('sha256').update(String(x || '')).digest();
+      if (!crypto.timingSafeEqual(h(b.k), h(mk))) return resp(401, { error: 'key' });
+    }
+    // 2) قفل عام بعد محاولات رمز سري خاطئة (بغض النظر عن العنوان): نعدّ المحاولة أولًا بعدّاد ذرّي
+    //    ثم نتحقق، فلا تتجاوز المحاولات المتزامنة الحد. أي خلل في Redis يرفض الطلب (يفشل مغلقًا).
+    let n;
+    try {
+      const f = await R('/incr/pinfail');
+      if (!f || typeof f.result !== 'number') return resp(503, { error: 'unavailable' });
+      n = f.result;
+      if (n <= 10) {
+        const e = await R('/expire/pinfail/900');
+        if (!e || e.error) return resp(503, { error: 'unavailable' });
+      }
+    } catch (e) { return resp(503, { error: 'unavailable' }); }
+    if (n > 10) return resp(429, { error: 'locked' });
+
     const hash = crypto.pbkdf2Sync(
       String(b.pin || '').slice(0, 64),
       Buffer.from(process.env.PIN_SALT, 'base64'),
@@ -64,6 +88,7 @@ exports.handler = async (event) => {
     const c = Buffer.from(process.env.PIN_HASH, 'hex');
     if (a.length !== c.length || !crypto.timingSafeEqual(a, c))
       return resp(401, { error: 'pin' });
+    try { await R('/del/pinfail'); } catch (e) { /* أفضل محاولة؛ ينتهي العدّاد بمدته */ }
     return resp(200, { ok: true, token: makeToken() });
   }
 
